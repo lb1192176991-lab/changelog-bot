@@ -44,6 +44,72 @@ describe('pr-mapping utils', () => {
     expect(new Set(out.c3)).toEqual(new Set([11, 10]));
   });
 
+  test('deduplicates repeated PR numbers within a single API entry', () => {
+    const commitList = [{ sha: 'c1', subject: 'feat: add feature (#10)' }];
+
+    const out = buildPrMapBySha({
+      commitList,
+      prsLog: '',
+      repoPath: '.',
+      apiPrMap: { c1: [{ number: 10 }, { number: 10 }, { number: 11 }] },
+    });
+
+    // duplicates collapse, first-seen order wins
+    expect(out.c1).toEqual([10, 11]);
+  });
+
+  test('expansion keeps merge source numbers before previously mapped numbers', () => {
+    const commitList = [
+      { sha: 'm1', subject: 'merge commit' },
+      { sha: 'c2', subject: 'fix: bug' },
+      { sha: 'c3', subject: 'docs: update' },
+    ];
+    const prsLog = 'm1 Merge pull request 20 Some title';
+
+    const out = buildPrMapBySha({
+      commitList,
+      prsLog,
+      repoPath: '.',
+      apiPrMap: {
+        m1: [{ number: 20 }],
+        c2: [{ number: 21 }],
+      },
+    });
+
+    // merge numbers come first; previously mapped numbers follow, deduped
+    expect(out.c2).toEqual([20, 21]);
+    expect(out.c3).toEqual([20]);
+  });
+
+  test('multiple merge sources expand onto the same commit in deterministic order', () => {
+    const commitList = [
+      { sha: 'm1', subject: 'merge commit one' },
+      { sha: 'm2', subject: 'merge commit two' },
+      { sha: 'c2', subject: 'fix: bug' },
+      { sha: 'c3', subject: 'docs: update' },
+      { sha: 'c4', subject: 'feat: issue in subject only (#123)' },
+    ];
+    const prsLog = 'm1 Merge pull request 20 T1\nm2 Merge pull request 21 T2';
+
+    const out = buildPrMapBySha({
+      commitList,
+      prsLog,
+      repoPath: '.',
+      apiPrMap: {
+        m1: [{ number: 20 }],
+        m2: [{ number: 21 }],
+        c2: [{ number: 22 }],
+      },
+    });
+
+    // c2 is reached by both merges: the second merge's numbers land first,
+    // then earlier ones, with API numbers deduped
+    expect(out.c2).toEqual([21, 20, 22]);
+    expect(out.c3).toEqual([21, 20]);
+    // a subject-only #123 is not an authoritative association
+    expect(out.c4).toBeUndefined();
+  });
+
   test('does not treat an issue number in the commit subject as a pull request', () => {
     const commitList = [
       {
